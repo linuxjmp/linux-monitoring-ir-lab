@@ -1,0 +1,24 @@
+---
+# Prometheus
+prometheus_image: docker.io/prom/prometheus:latest
+prometheus_port: 9090
+prometheus_data_dir: /var/lib/prometheus
+prometheus_config_dir: /etc/prometheus
+
+# Grafana
+grafana_image: docker.io/grafana/grafana:latest
+grafana_port: 3000
+grafana_data_dir: /var/lib/grafana
+grafana_provisioning_dir: /etc/grafana/provisioning
+grafana_admin_password: admin
+
+# node_exporter
+node_exporter_image: docker.io/prom/node-exporter:latest
+node_exporter_port: 9100
+
+# Scrape targets — all hosts that run node_exporter
+prometheus_scrape_targets:
+  - 10.0.0.151:9100
+  - 10.0.0.152:9100
+  - 10.0.0.153:9100
+  - 10.0.0.154:9100

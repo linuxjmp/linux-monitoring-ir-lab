@@ -1,0 +1,21 @@
+# linux-monitoring-ir-lab inventory
+#
+# servera is the monitoring host (Prometheus + Grafana).
+# All four hosts run node_exporter so the monitor itself is visible
+# in dashboards alongside the managed nodes.
+
+[monitor]
+servera
+
+[nodes]
+serverb
+serverc
+serverd
+
+[all_hosts:children]
+monitor
+nodes
+
+[all_hosts:vars]
+ansible_user=root
+ansible_become=true
