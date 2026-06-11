@@ -1,0 +1,5 @@
+http://10.0.0.153:9100/metrics up
+http://10.0.0.154:9100/metrics up
+http://10.0.0.151:9100/metrics up
+http://10.0.0.152:9100/metrics up
+http://localhost:9090/metrics up

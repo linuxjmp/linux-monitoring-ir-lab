@@ -1,0 +1,118 @@
+
+PLAY [Validate node_exporter on all hosts] *************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [servera]
+ok: [serverd]
+ok: [serverc]
+ok: [serverb]
+
+TASK [Check node-exporter systemd service is active] ***************************
+ok: [serverd]
+ok: [servera]
+ok: [serverc]
+ok: [serverb]
+
+TASK [Assert node-exporter is active] ******************************************
+ok: [servera] => {
+    "changed": false,
+    "msg": "node-exporter: active on servera"
+}
+ok: [serverb] => {
+    "changed": false,
+    "msg": "node-exporter: active on serverb"
+}
+ok: [serverc] => {
+    "changed": false,
+    "msg": "node-exporter: active on serverc"
+}
+ok: [serverd] => {
+    "changed": false,
+    "msg": "node-exporter: active on serverd"
+}
+
+TASK [Fetch node_exporter metrics endpoint] ************************************
+ok: [serverd]
+ok: [servera]
+ok: [serverc]
+ok: [serverb]
+
+TASK [Assert node_exporter HTTP 200] *******************************************
+ok: [servera] => {
+    "changed": false,
+    "msg": "node_exporter /metrics: 200 OK on servera"
+}
+ok: [serverb] => {
+    "changed": false,
+    "msg": "node_exporter /metrics: 200 OK on serverb"
+}
+ok: [serverc] => {
+    "changed": false,
+    "msg": "node_exporter /metrics: 200 OK on serverc"
+}
+ok: [serverd] => {
+    "changed": false,
+    "msg": "node_exporter /metrics: 200 OK on serverd"
+}
+
+PLAY [Validate Prometheus and Grafana on monitor host] *************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [servera]
+
+TASK [Check Prometheus systemd service is active] ******************************
+ok: [servera]
+
+TASK [Assert Prometheus is active] *********************************************
+ok: [servera] => {
+    "changed": false,
+    "msg": "Prometheus: active"
+}
+
+TASK [Fetch Prometheus /-/healthy endpoint] ************************************
+ok: [servera]
+
+TASK [Assert Prometheus healthy] ***********************************************
+ok: [servera] => {
+    "changed": false,
+    "msg": "Prometheus: healthy (HTTP 200)"
+}
+
+TASK [Fetch Prometheus targets via API] ****************************************
+ok: [servera]
+
+TASK [Assert all scrape targets are UP] ****************************************
+ok: [servera] => {
+    "changed": false,
+    "msg": "Prometheus: no targets in 'unknown' state"
+}
+
+TASK [Check Grafana systemd service is active] *********************************
+ok: [servera]
+
+TASK [Assert Grafana is active] ************************************************
+ok: [servera] => {
+    "changed": false,
+    "msg": "Grafana: active"
+}
+
+TASK [Fetch Grafana health endpoint] *******************************************
+ok: [servera]
+
+TASK [Assert Grafana healthy] **************************************************
+ok: [servera] => {
+    "changed": false,
+    "msg": "Grafana: healthy (HTTP 200)"
+}
+
+TASK [Monitoring stack validation summary] *************************************
+ok: [servera] => {
+    "msg": "Monitoring stack — all checks passed\n  node_exporter: active + HTTP 200 on all hosts\n  Prometheus:     active + healthy + targets up\n  Grafana:        active + healthy\n  Dashboard URL:  http://servera:3000\n  Prometheus URL: http://servera:9090\n"
+}
+
+PLAY RECAP *********************************************************************
+servera                    : ok=17   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+serverb                    : ok=5    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+serverc                    : ok=5    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+serverd                    : ok=5    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
