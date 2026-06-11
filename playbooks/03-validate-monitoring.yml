@@ -1,0 +1,132 @@
+---
+# 03-validate-monitoring.yml
+#
+# Confirm the monitoring stack is healthy after deployment:
+#   - node_exporter is running and responding on every host
+#   - Prometheus is up and all scrape targets are healthy
+#   - Grafana is up and responding to HTTP
+#
+# Usage
+# -----
+#   ansible-playbook playbooks/03-validate-monitoring.yml
+
+- name: Validate node_exporter on all hosts
+  hosts: all_hosts
+  become: true
+
+  tasks:
+    - name: Check node-exporter systemd service is active
+      ansible.builtin.command:
+        cmd: systemctl is-active node-exporter
+      register: ne_service
+      changed_when: false
+
+    - name: Assert node-exporter is active
+      ansible.builtin.assert:
+        that:
+          - ne_service.stdout | trim == 'active'
+        fail_msg: "node-exporter is '{{ ne_service.stdout | trim }}' on {{ inventory_hostname }}"
+        success_msg: "node-exporter: active on {{ inventory_hostname }}"
+
+    - name: Fetch node_exporter metrics endpoint
+      ansible.builtin.uri:
+        url: "http://localhost:{{ node_exporter_port }}/metrics"
+        return_content: false
+        status_code: 200
+      register: ne_http
+
+    - name: Assert node_exporter HTTP 200
+      ansible.builtin.assert:
+        that:
+          - ne_http.status == 200
+        fail_msg: "node_exporter /metrics returned {{ ne_http.status }} on {{ inventory_hostname }}"
+        success_msg: "node_exporter /metrics: 200 OK on {{ inventory_hostname }}"
+
+
+- name: Validate Prometheus and Grafana on monitor host
+  hosts: monitor
+  become: true
+
+  tasks:
+    - name: Check Prometheus systemd service is active
+      ansible.builtin.command:
+        cmd: systemctl is-active prometheus
+      register: prom_service
+      changed_when: false
+
+    - name: Assert Prometheus is active
+      ansible.builtin.assert:
+        that:
+          - prom_service.stdout | trim == 'active'
+        fail_msg: "Prometheus is '{{ prom_service.stdout | trim }}'"
+        success_msg: "Prometheus: active"
+
+    - name: Fetch Prometheus /-/healthy endpoint
+      ansible.builtin.uri:
+        url: "http://localhost:{{ prometheus_port }}/-/healthy"
+        return_content: false
+        status_code: 200
+      register: prom_http
+
+    - name: Assert Prometheus healthy
+      ansible.builtin.assert:
+        that:
+          - prom_http.status == 200
+        fail_msg: "Prometheus /-/healthy returned {{ prom_http.status }}"
+        success_msg: "Prometheus: healthy (HTTP 200)"
+
+    - name: Fetch Prometheus targets via API
+      ansible.builtin.uri:
+        url: "http://localhost:{{ prometheus_port }}/api/v1/targets"
+        return_content: true
+        status_code: 200
+      register: prom_targets
+
+    - name: Assert all scrape targets are UP
+      ansible.builtin.assert:
+        that:
+          - >-
+            (prom_targets.json.data.activeTargets
+              | selectattr('health', 'equalto', 'unknown')
+              | list | length) == 0
+        fail_msg: >-
+          Some Prometheus scrape targets are not yet up.
+          Check http://servera:9090/targets for details.
+        success_msg: "Prometheus: no targets in 'unknown' state"
+
+    - name: Check Grafana systemd service is active
+      ansible.builtin.command:
+        cmd: systemctl is-active grafana
+      register: graf_service
+      changed_when: false
+
+    - name: Assert Grafana is active
+      ansible.builtin.assert:
+        that:
+          - graf_service.stdout | trim == 'active'
+        fail_msg: "Grafana is '{{ graf_service.stdout | trim }}'"
+        success_msg: "Grafana: active"
+
+    - name: Fetch Grafana health endpoint
+      ansible.builtin.uri:
+        url: "http://localhost:{{ grafana_port }}/api/health"
+        return_content: false
+        status_code: 200
+      register: graf_http
+
+    - name: Assert Grafana healthy
+      ansible.builtin.assert:
+        that:
+          - graf_http.status == 200
+        fail_msg: "Grafana /api/health returned {{ graf_http.status }}"
+        success_msg: "Grafana: healthy (HTTP 200)"
+
+    - name: Monitoring stack validation summary
+      ansible.builtin.debug:
+        msg: |
+          Monitoring stack — all checks passed
+            node_exporter: active + HTTP 200 on all hosts
+            Prometheus:     active + healthy + targets up
+            Grafana:        active + healthy
+            Dashboard URL:  http://servera:{{ grafana_port }}
+            Prometheus URL: http://servera:{{ prometheus_port }}

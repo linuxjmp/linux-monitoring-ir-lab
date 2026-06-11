@@ -1,0 +1,235 @@
+---
+# 02-deploy-monitoring-stack.yml
+#
+# Deploy Prometheus and Grafana on the [monitor] host (servera)
+# using Podman Quadlet units. Both containers run with host
+# networking so Prometheus can reach node_exporter on every host
+# without additional firewall exceptions.
+#
+# Usage
+# -----
+#   ansible-playbook playbooks/02-deploy-monitoring-stack.yml
+#   ansible-playbook playbooks/02-deploy-monitoring-stack.yml --check --diff
+
+- name: Deploy Prometheus and Grafana on monitor host
+  hosts: monitor
+  become: true
+
+  vars:
+    quadlet_dir: /etc/containers/systemd
+    lab_root: "{{ playbook_dir }}/.."
+
+  tasks:
+    # ---------- Directory layout ----------
+    - name: Create Prometheus config directory
+      ansible.builtin.file:
+        path: "{{ prometheus_config_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+
+    - name: Create Prometheus data directory
+      ansible.builtin.file:
+        path: "{{ prometheus_data_dir }}"
+        state: directory
+        owner: 65534   # nobody (prometheus container runs as this UID)
+        group: 65534
+        mode: '0755'
+
+    - name: Create Grafana data directory
+      ansible.builtin.file:
+        path: "{{ grafana_data_dir }}"
+        state: directory
+        owner: 472     # grafana UID in official image
+        group: 472
+        mode: '0755'
+
+    - name: Create Grafana dashboards directory
+      ansible.builtin.file:
+        path: "{{ grafana_data_dir }}/dashboards"
+        state: directory
+        owner: 472
+        group: 472
+        mode: '0755'
+
+    - name: Create Grafana provisioning directories
+      ansible.builtin.file:
+        path: "{{ grafana_provisioning_dir }}/{{ item }}"
+        state: directory
+        owner: 472
+        group: 472
+        mode: '0755'
+      loop:
+        - datasources
+        - dashboards
+
+    # ---------- Config files ----------
+    - name: Copy Prometheus config
+      ansible.builtin.copy:
+        src: "{{ lab_root }}/configs/prometheus/prometheus.yml"
+        dest: "{{ prometheus_config_dir }}/prometheus.yml"
+        owner: root
+        group: root
+        mode: '0644'
+      notify: Reload prometheus
+
+    - name: Copy Grafana datasource provisioning
+      ansible.builtin.copy:
+        src: "{{ lab_root }}/configs/grafana/provisioning/datasources/prometheus.yml"
+        dest: "{{ grafana_provisioning_dir }}/datasources/prometheus.yml"
+        owner: 472
+        group: 472
+        mode: '0644'
+      notify: Restart grafana
+
+    - name: Copy Grafana dashboard provisioning config
+      ansible.builtin.copy:
+        src: "{{ lab_root }}/configs/grafana/provisioning/dashboards/dashboards.yml"
+        dest: "{{ grafana_provisioning_dir }}/dashboards/dashboards.yml"
+        owner: 472
+        group: 472
+        mode: '0644'
+      notify: Restart grafana
+
+    - name: Copy Grafana dashboard JSON
+      ansible.builtin.copy:
+        src: "{{ lab_root }}/dashboards/linux-node-health.json"
+        dest: "{{ grafana_data_dir }}/dashboards/linux-node-health.json"
+        owner: 472
+        group: 472
+        mode: '0644'
+      notify: Restart grafana
+
+    # ---------- Pull images ----------
+    - name: Pull Prometheus image
+      ansible.builtin.command:
+        cmd: podman pull {{ prometheus_image }}
+      changed_when: false
+
+    - name: Pull Grafana image
+      ansible.builtin.command:
+        cmd: podman pull {{ grafana_image }}
+      changed_when: false
+
+    # ---------- Quadlet units ----------
+    - name: Write Prometheus Quadlet unit
+      ansible.builtin.copy:
+        dest: "{{ quadlet_dir }}/prometheus.container"
+        owner: root
+        group: root
+        mode: '0644'
+        content: |
+          [Unit]
+          Description=Prometheus
+          After=network-online.target
+
+          [Container]
+          Image={{ prometheus_image }}
+          Network=host
+          Volume={{ prometheus_config_dir }}/prometheus.yml:/etc/prometheus/prometheus.yml:ro,Z
+          Volume={{ prometheus_data_dir }}:/prometheus:Z
+          User=65534:65534
+          Exec=--config.file=/etc/prometheus/prometheus.yml --storage.tsdb.path=/prometheus --web.console.libraries=/usr/share/prometheus/console_libraries --web.console.templates=/usr/share/prometheus/consoles
+
+          [Service]
+          Restart=always
+          RestartSec=5
+
+          [Install]
+          WantedBy=multi-user.target default.target
+      notify: Reload systemd and restart prometheus
+
+    - name: Write Grafana Quadlet unit
+      ansible.builtin.copy:
+        dest: "{{ quadlet_dir }}/grafana.container"
+        owner: root
+        group: root
+        mode: '0644'
+        content: |
+          [Unit]
+          Description=Grafana
+          After=network-online.target prometheus.service
+
+          [Container]
+          Image={{ grafana_image }}
+          Network=host
+          Volume={{ grafana_data_dir }}:/var/lib/grafana:Z
+          Volume={{ grafana_provisioning_dir }}:/etc/grafana/provisioning:ro,Z
+          User=472:472
+          Environment=GF_SECURITY_ADMIN_PASSWORD={{ grafana_admin_password }}
+          Environment=GF_USERS_ALLOW_SIGN_UP=false
+
+          [Service]
+          Restart=always
+          RestartSec=5
+
+          [Install]
+          WantedBy=multi-user.target default.target
+      notify: Reload systemd and restart grafana
+
+    # ---------- Cockpit conflict ----------
+    # Cockpit listens on 9090 by default on RHEL family systems.
+    # The socket unit pre-binds the port at boot; if it is active,
+    # Prometheus cannot bind. On a dedicated monitoring host, masking
+    # cockpit.socket is the right call. On a shared host, change
+    # prometheus_port in group_vars instead.
+    - name: Stop and mask cockpit.socket to free port 9090
+      ansible.builtin.systemd:
+        name: cockpit.socket
+        state: stopped
+        masked: true
+      failed_when: false   # no-op if Cockpit is not installed
+
+    # ---------- Firewall ----------
+    - name: Open Prometheus port in firewalld
+      ansible.posix.firewalld:
+        port: "{{ prometheus_port }}/tcp"
+        permanent: true
+        state: enabled
+        immediate: true
+
+    - name: Open Grafana port in firewalld
+      ansible.posix.firewalld:
+        port: "{{ grafana_port }}/tcp"
+        permanent: true
+        state: enabled
+        immediate: true
+
+    # ---------- Start services ----------
+    - name: Daemon-reload so Quadlet units are visible to systemd
+      ansible.builtin.systemd:
+        daemon_reload: true
+
+    - name: Enable and start Prometheus
+      ansible.builtin.systemd:
+        name: prometheus
+        enabled: true
+        state: started
+
+    - name: Enable and start Grafana
+      ansible.builtin.systemd:
+        name: grafana
+        enabled: true
+        state: started
+
+  handlers:
+    - name: Reload prometheus
+      ansible.builtin.systemd:
+        name: prometheus
+        state: restarted
+
+    - name: Restart grafana
+      ansible.builtin.systemd:
+        name: grafana
+        state: restarted
+
+    - name: Reload systemd and restart prometheus
+      ansible.builtin.systemd:
+        name: prometheus
+        state: restarted
+
+    - name: Reload systemd and restart grafana
+      ansible.builtin.systemd:
+        name: grafana
+        state: restarted

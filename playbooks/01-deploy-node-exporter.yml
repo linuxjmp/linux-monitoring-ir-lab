@@ -1,0 +1,92 @@
+---
+# 01-deploy-node-exporter.yml
+#
+# Deploy node_exporter on every host in [all_hosts] using a Podman
+# Quadlet unit (podman >= 4.4). Quadlet integrates containers with
+# systemd so the exporter starts on boot and respawns on failure.
+#
+# Usage
+# -----
+#   ansible-playbook playbooks/01-deploy-node-exporter.yml
+#   ansible-playbook playbooks/01-deploy-node-exporter.yml --limit serverb
+
+- name: Deploy node_exporter on all monitored hosts
+  hosts: all_hosts
+  become: true
+
+  vars:
+    quadlet_dir: /etc/containers/systemd
+    node_exporter_quadlet: "{{ quadlet_dir }}/node-exporter.container"
+
+  tasks:
+    - name: Ensure Quadlet directory exists
+      ansible.builtin.file:
+        path: "{{ quadlet_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+
+    - name: Pull node_exporter image
+      ansible.builtin.command:
+        cmd: podman pull {{ node_exporter_image }}
+      changed_when: false
+
+    - name: Write node-exporter Quadlet unit
+      ansible.builtin.copy:
+        dest: "{{ node_exporter_quadlet }}"
+        owner: root
+        group: root
+        mode: '0644'
+        content: |
+          [Unit]
+          Description=Prometheus Node Exporter
+          After=network-online.target
+
+          [Container]
+          Image={{ node_exporter_image }}
+          Network=host
+          Volume=/proc:/host/proc:ro,rslave
+          Volume=/sys:/host/sys:ro,rslave
+          Volume=/:/rootfs:ro,rslave
+          SecurityLabelDisable=true
+          Exec=--path.rootfs=/rootfs --path.procfs=/host/proc --path.sysfs=/host/sys --collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc)($$|/)
+
+          [Service]
+          Restart=always
+          RestartSec=5
+
+          [Install]
+          WantedBy=multi-user.target default.target
+      register: quadlet_changed
+
+    - name: Daemon-reload so systemd picks up the Quadlet unit
+      ansible.builtin.systemd:
+        daemon_reload: true
+      when: quadlet_changed.changed
+
+    - name: Open node_exporter port in firewalld
+      ansible.posix.firewalld:
+        port: "{{ node_exporter_port }}/tcp"
+        permanent: true
+        state: enabled
+        immediate: true
+
+    - name: Enable node-exporter service
+      ansible.builtin.systemd:
+        name: node-exporter
+        enabled: true
+        daemon_reload: true
+
+    - name: Start node-exporter service
+      ansible.builtin.systemd:
+        name: node-exporter
+        state: started
+
+  handlers:
+    - name: Reload systemd and restart node-exporter
+      ansible.builtin.systemd:
+        name: node-exporter
+        state: restarted
+        daemon_reload: true
+      listen: "Reload systemd and restart node-exporter"
